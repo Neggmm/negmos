@@ -485,4 +485,547 @@ function BalanceCard({
   );
 }
 
-// --- Monthly summary card ------------------------------------
+// --- Monthly summary card -------------------------------------------------
+
+function MonthlySummaryCard({
+  summary,
+}: {
+  summary: { income: number; expenses: number; net: number };
+}) {
+  const isPositive = summary.net >= 0;
+  return (
+    <div className="flex flex-col gap-3 rounded-xl border border-line-subtle bg-surface-panel/40 p-5">
+      <div className="flex items-center justify-between">
+        <span className="text-[11px] uppercase tracking-widest text-ink-tertiary">
+          This Month
+        </span>
+        <CalendarClock className="h-3.5 w-3.5 text-ink-tertiary" strokeWidth={1.5} />
+      </div>
+      <div className="flex flex-col gap-1.5">
+        <SummaryRow
+          label="Income"
+          amount={summary.income}
+          icon={TrendingUp}
+          color="text-emerald-300"
+        />
+        <SummaryRow
+          label="Expenses"
+          amount={summary.expenses}
+          icon={TrendingDown}
+          color="text-status-danger"
+        />
+        <div className="my-1 h-px bg-line-subtle" />
+        <SummaryRow
+          label="Net"
+          amount={summary.net}
+          icon={isPositive ? ArrowUpRight : ArrowDownLeft}
+          color={isPositive ? "text-emerald-300" : "text-status-danger"}
+          emphasize
+        />
+      </div>
+    </div>
+  );
+}
+
+function SummaryRow({
+  label,
+  amount,
+  icon: Icon,
+  color,
+  emphasize,
+}: {
+  label: string;
+  amount: number;
+  icon: LucideIcon;
+  color: string;
+  emphasize?: boolean;
+}) {
+  return (
+    <div className="flex items-center justify-between">
+      <span
+        className={cn(
+          "flex items-center gap-2 text-[12px]",
+          emphasize ? "font-medium text-ink-primary" : "text-ink-tertiary",
+        )}
+      >
+        <Icon className={cn("h-3 w-3", color)} strokeWidth={1.5} />
+        {label}
+      </span>
+      <span
+        className={cn(
+          "font-mono text-[13px] tabular",
+          emphasize ? color : "text-ink-secondary",
+        )}
+      >
+        {amount >= 0 ? "+" : "−"}
+        {formatCurrency(Math.abs(amount))}
+      </span>
+    </div>
+  );
+}
+
+// --- Mini stat -----------------------------------------------------------
+
+function MiniStat({
+  label,
+  value,
+  icon: Icon,
+  accent = "default",
+}: {
+  label: string;
+  value: string;
+  icon: LucideIcon;
+  accent?: "emerald" | "warning" | "default";
+}) {
+  return (
+    <div className="flex items-center justify-between rounded-xl border border-line-subtle bg-surface-panel/40 p-4">
+      <div className="flex flex-col gap-1">
+        <span className="text-[11px] uppercase tracking-widest text-ink-tertiary">
+          {label}
+        </span>
+        <span className="font-mono text-[18px] font-light tabular text-ink-primary">
+          {value}
+        </span>
+      </div>
+      <Icon
+        className={cn(
+          "h-4 w-4",
+          accent === "emerald"
+            ? "text-emerald-300"
+            : accent === "warning"
+              ? "text-status-warning"
+              : "text-ink-tertiary",
+        )}
+        strokeWidth={1.5}
+      />
+    </div>
+  );
+}
+
+// --- Debt row -------------------------------------------------------------
+
+function DebtRow({
+  debt,
+  onMarkPaid,
+}: {
+  debt: Debt;
+  onMarkPaid: () => void;
+}) {
+  const isPartial = debt.outstanding < debt.amount;
+  const dueLabel = formatRelativeTime(debt.dueDate);
+  return (
+    <li className="flex items-center gap-3 rounded-lg px-2 py-2.5 transition-colors hover:bg-surface-hover/40">
+      <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-line-subtle bg-surface-elevated">
+        <span className="font-mono text-[9px] font-medium uppercase tracking-wide text-ink-secondary">
+          {initials(debt.personName)}
+        </span>
+      </div>
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-[13px] text-ink-primary">
+          {debt.personName}
+        </p>
+        <p className="truncate text-[11px] text-ink-tertiary">
+          {debt.note ?? "—"} · Due {dueLabel}
+        </p>
+      </div>
+      <span className="font-mono text-[13px] tabular text-ink-primary">
+        {formatCurrency(debt.outstanding)}
+        {isPartial && (
+          <span className="ml-1 text-[10px] text-ink-quaternary">
+            / {formatCurrency(debt.amount)}
+          </span>
+        )}
+      </span>
+      <span
+        className={cn(
+          "shrink-0 rounded-full border px-2 py-0.5 text-[9px] uppercase tracking-widest",
+          DEBT_STATUS_STYLES[debt.status],
+        )}
+      >
+        {DEBT_STATUS_LABEL[debt.status]}
+      </span>
+      <button
+        onClick={onMarkPaid}
+        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-line-subtle bg-surface-panel/60 text-ink-tertiary transition-all hover:border-emerald-500/40 hover:bg-emerald-500/10 hover:text-emerald-300"
+        title="Mark as paid"
+        aria-label={`Mark ${debt.personName}'s debt as paid`}
+      >
+        <Check className="h-3.5 w-3.5" strokeWidth={1.5} />
+      </button>
+    </li>
+  );
+}
+
+// --- Status badges --------------------------------------------------------
+
+function IncomingStatusBadge({ status }: { status: string }) {
+  const styles: Record<string, string> = {
+    scheduled: "bg-emerald-500/10 text-emerald-300 border-emerald-500/20",
+    received: "bg-blue-500/10 text-blue-300 border-blue-500/20",
+    delayed: "bg-amber-500/10 text-amber-300 border-amber-500/20",
+  };
+  const cls =
+    styles[status] ??
+    "bg-surface-elevated text-ink-tertiary border-line-subtle";
+  return (
+    <span
+      className={cn(
+        "shrink-0 rounded-full border px-2 py-0.5 text-[9px] uppercase tracking-widest",
+        cls,
+      )}
+    >
+      {status}
+    </span>
+  );
+}
+
+function PaymentMethodBadge({ method }: { method: PaymentMethod }) {
+  return (
+    <span className="shrink-0 rounded-md border border-line-subtle bg-surface-panel/60 px-2 py-0.5 font-mono text-[9px] uppercase tracking-widest text-ink-tertiary">
+      {method}
+    </span>
+  );
+}
+
+// --- Confirm paid dialog -------------------------------------------------
+
+function ConfirmPaidDialog({
+  debt,
+  processing,
+  onCancel,
+  onConfirm,
+}: {
+  debt: Debt;
+  processing: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  return (
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.2 }}
+      className="fixed inset-0 z-50 flex items-center justify-center p-4"
+    >
+      <div
+        aria-hidden
+        onClick={onCancel}
+        className="absolute inset-0 bg-surface-void/70 backdrop-blur-sm"
+      />
+      <motion.div
+        initial={{ opacity: 0, scale: 0.96, y: 8 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        exit={{ opacity: 0, scale: 0.96, y: 8 }}
+        transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
+        className="relative z-10 w-full max-w-sm overflow-hidden rounded-xl border border-line-default bg-surface-panel/95 shadow-elev-4 backdrop-blur-xl"
+      >
+        <div className="flex items-center justify-between border-b border-line-subtle px-5 py-4">
+          <div className="flex items-center gap-2">
+            <div className="flex h-7 w-7 items-center justify-center rounded-full border border-emerald-500/30 bg-emerald-500/10">
+              <Check className="h-3.5 w-3.5 text-emerald-300" strokeWidth={1.5} />
+            </div>
+            <h3 className="text-[13px] font-medium text-ink-primary">
+              Mark as Paid
+            </h3>
+          </div>
+          <button
+            onClick={onCancel}
+            disabled={processing}
+            className="flex h-7 w-7 items-center justify-center rounded-md text-ink-tertiary transition-colors hover:bg-surface-hover hover:text-ink-primary disabled:opacity-40"
+            aria-label="Cancel"
+          >
+            <X className="h-3.5 w-3.5" strokeWidth={1.5} />
+          </button>
+        </div>
+        <div className="px-5 py-5">
+          <p className="text-[13px] leading-relaxed text-ink-secondary">
+            Confirm that{" "}
+            <span className="font-medium text-ink-primary">
+              {debt.personName}
+            </span>{" "}
+            has paid the outstanding balance of{" "}
+            <span className="font-mono text-emerald-300">
+              {formatCurrency(debt.outstanding)}
+            </span>
+            .
+          </p>
+          {debt.note && (
+            <p className="mt-2 text-[11px] text-ink-tertiary">
+              Note: {debt.note}
+            </p>
+          )}
+          <div className="mt-4 flex items-center gap-2 rounded-md border border-emerald-500/20 bg-emerald-500/5 px-3 py-2">
+            <Check
+              className="h-3 w-3 shrink-0 text-emerald-300"
+              strokeWidth={1.5}
+            />
+            <p className="text-[11px] text-emerald-300/80">
+              This will record a payment, credit your balance, and log the activity.
+            </p>
+          </div>
+        </div>
+        <div className="flex items-center justify-end gap-2 border-t border-line-subtle px-5 py-3">
+          <button
+            onClick={onCancel}
+            disabled={processing}
+            className="rounded-md border border-line-subtle bg-surface-panel/60 px-3 py-1.5 text-[12px] text-ink-secondary transition-colors hover:bg-surface-elevated hover:text-ink-primary disabled:opacity-40"
+          >
+            Cancel
+          </button>
+          <button
+            onClick={onConfirm}
+            disabled={processing}
+            className="inline-flex items-center gap-1.5 rounded-md border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-[12px] font-medium text-emerald-300 transition-all hover:bg-emerald-500/20 hover:shadow-glow-sm disabled:opacity-60"
+          >
+            {processing ? (
+              <>
+                <Loader2 className="h-3 w-3 animate-spin" strokeWidth={1.5} />
+                Processing…
+              </>
+            ) : (
+              <>
+                <Check className="h-3 w-3" strokeWidth={1.5} />
+                Confirm payment
+              </>
+            )}
+          </button>
+        </div>
+      </motion.div>
+    </motion.div>
+  );
+}
+
+// --- Add debt modal ------------------------------------------------------
+
+interface AddDebtData {
+  personName: string;
+  amount: number;
+  dueDate: string | null;
+  note: string | null;
+}
+
+function AddDebtModal({
+  onClose,
+  onSubmit,
+}: {
+  onClose: () => void;
+  onSubmit: (data: AddDebtData) => Promise<boolean>;
+}) {
+  const [personName, setPersonName] = useState("");
+  const [amount, setAmount] = useState("");
+  const [dueDate, setDueDate] = useState("");
+  const [note, setNote] = useState("");
+  const [processing, setProcessing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+
+    if (!personName.trim()) {
+      setError("Person name is required.");
+      return;
+    }
+
+    const parsedAmount = parseFloat(amount);
+    if (isNaN(parsedAmount) || parsedAmount <= 0) {
+      setError("Amount must be a positive number.");
+      return;
+    }
+
+    setProcessing(true);
+    setError(null);
+
+    const success = await onSubmit({
+      personName: personName.trim(),
+      amount: parsedAmount,
+      dueDate: dueDate ? new Date(dueDate).toISOString() : null,
+      note: note.trim() || null,
+    });
+
+    setProcessing(false);
+
+    if (success) {
+      onClose();
+    } else {
+      setError("Failed to create debt. Try again.");
+    }
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === "Escape" && !processing) {
+      onClose();
+    }
+  };
+
+  return (
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.2 }}
+      className="fixed inset-0 z-50 flex items-center justify-center p-4"
+    >
+      <div
+        aria-hidden
+        onClick={() => !processing && onClose()}
+        className="absolute inset-0 bg-surface-void/70 backdrop-blur-sm"
+      />
+
+      <motion.div
+        initial={{ opacity: 0, scale: 0.96, y: 8 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        exit={{ opacity: 0, scale: 0.96, y: 8 }}
+        transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
+        className="relative z-10 w-full max-w-md overflow-hidden rounded-xl border border-line-default bg-surface-panel/95 shadow-elev-4 backdrop-blur-xl"
+      >
+        {/* Header */}
+        <div className="flex items-center justify-between border-b border-line-subtle px-5 py-4">
+          <div className="flex items-center gap-2">
+            <div className="flex h-7 w-7 items-center justify-center rounded-full border border-emerald-500/30 bg-emerald-500/10">
+              <Plus className="h-3.5 w-3.5 text-emerald-300" strokeWidth={1.5} />
+            </div>
+            <h3 className="text-[13px] font-medium text-ink-primary">
+              Add Debt
+            </h3>
+          </div>
+          <button
+            onClick={onClose}
+            disabled={processing}
+            className="flex h-7 w-7 items-center justify-center rounded-md text-ink-tertiary transition-colors hover:bg-surface-hover hover:text-ink-primary disabled:opacity-40"
+            aria-label="Close"
+          >
+            <X className="h-3.5 w-3.5" strokeWidth={1.5} />
+          </button>
+        </div>
+
+        {/* Form */}
+        <form onSubmit={handleSubmit} onKeyDown={handleKeyDown}>
+          <div className="flex flex-col gap-4 px-5 py-5">
+            {/* Person name */}
+            <div className="flex flex-col gap-1.5">
+              <label
+                htmlFor="debt-person"
+                className="font-mono text-[10px] uppercase tracking-widest text-ink-tertiary"
+              >
+                Person name <span className="text-status-danger">*</span>
+              </label>
+              <input
+                id="debt-person"
+                type="text"
+                value={personName}
+                onChange={(e) => setPersonName(e.target.value)}
+                placeholder="Who owes you?"
+                autoFocus
+                disabled={processing}
+                className="rounded-lg border border-line-subtle bg-surface-panel/60 px-3 py-2 text-[13px] text-ink-primary placeholder:text-ink-quaternary focus:border-emerald-500/40 focus:outline-none focus:bg-surface-panel/80 disabled:opacity-60"
+                style={{ boxShadow: "none" }}
+              />
+            </div>
+
+            {/* Amount */}
+            <div className="flex flex-col gap-1.5">
+              <label
+                htmlFor="debt-amount"
+                className="font-mono text-[10px] uppercase tracking-widest text-ink-tertiary"
+              >
+                Amount <span className="text-status-danger">*</span>
+              </label>
+              <div className="flex items-center gap-2 rounded-lg border border-line-subtle bg-surface-panel/60 px-3 py-2 focus-within:border-emerald-500/40 focus-within:bg-surface-panel/80">
+                <DollarSign className="h-3.5 w-3.5 text-ink-tertiary" strokeWidth={1.5} />
+                <input
+                  id="debt-amount"
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  value={amount}
+                  onChange={(e) => setAmount(e.target.value)}
+                  placeholder="0.00"
+                  disabled={processing}
+                  className="flex-1 bg-transparent font-mono text-[13px] tabular text-ink-primary placeholder:text-ink-quaternary focus:outline-none disabled:opacity-60"
+                  style={{ boxShadow: "none" }}
+                />
+              </div>
+            </div>
+
+            {/* Due date */}
+            <div className="flex flex-col gap-1.5">
+              <label
+                htmlFor="debt-due"
+                className="font-mono text-[10px] uppercase tracking-widest text-ink-tertiary"
+              >
+                Due date <span className="text-ink-quaternary">(optional)</span>
+              </label>
+              <input
+                id="debt-due"
+                type="datetime-local"
+                value={dueDate}
+                onChange={(e) => setDueDate(e.target.value)}
+                disabled={processing}
+                className="rounded-lg border border-line-subtle bg-surface-panel/60 px-3 py-2 text-[13px] text-ink-primary placeholder:text-ink-quaternary focus:border-emerald-500/40 focus:outline-none focus:bg-surface-panel/80 disabled:opacity-60 [color-scheme:dark]"
+                style={{ boxShadow: "none" }}
+              />
+            </div>
+
+            {/* Note */}
+            <div className="flex flex-col gap-1.5">
+              <label
+                htmlFor="debt-note"
+                className="font-mono text-[10px] uppercase tracking-widest text-ink-tertiary"
+              >
+                Note <span className="text-ink-quaternary">(optional)</span>
+              </label>
+              <textarea
+                id="debt-note"
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                placeholder="What is this debt for?"
+                rows={2}
+                disabled={processing}
+                className="resize-none rounded-lg border border-line-subtle bg-surface-panel/60 px-3 py-2 text-[13px] text-ink-primary placeholder:text-ink-quaternary focus:border-emerald-500/40 focus:outline-none focus:bg-surface-panel/80 disabled:opacity-60"
+                style={{ boxShadow: "none" }}
+              />
+            </div>
+
+            {/* Error */}
+            {error && (
+              <div className="flex items-center gap-2 rounded-md border border-status-danger/20 bg-status-danger/5 px-3 py-2">
+                <AlertCircle className="h-3 w-3 shrink-0 text-status-danger" strokeWidth={1.5} />
+                <p className="text-[11px] text-status-danger">{error}</p>
+              </div>
+            )}
+          </div>
+
+          {/* Footer */}
+          <div className="flex items-center justify-end gap-2 border-t border-line-subtle px-5 py-3">
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={processing}
+              className="rounded-md border border-line-subtle bg-surface-panel/60 px-3 py-1.5 text-[12px] text-ink-secondary transition-colors hover:bg-surface-elevated hover:text-ink-primary disabled:opacity-40"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={processing || !personName.trim() || !amount}
+              className="inline-flex items-center gap-1.5 rounded-md border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-[12px] font-medium text-emerald-300 transition-all hover:bg-emerald-500/20 hover:shadow-glow-sm disabled:opacity-60"
+            >
+              {processing ? (
+                <>
+                  <Loader2 className="h-3 w-3 animate-spin" strokeWidth={1.5} />
+                  Saving…
+                </>
+              ) : (
+                <>
+                  <Check className="h-3 w-3" strokeWidth={1.5} />
+                  Create debt
+                </>
+              )}
+            </button>
+          </div>
+        </form>
+      </motion.div>
+    </motion.div>
+  );
+}
