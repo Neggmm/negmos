@@ -3,22 +3,27 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { motion, AnimatePresence } from "motion/react";
 import {
+  AlertCircle,
   CalendarDays,
   CalendarRange,
+  Check,
   ChevronLeft,
   ChevronRight,
   Clock,
   Columns3,
   Loader2,
   MapPin,
+  Plus,
+  X,
   type LucideIcon,
 } from "lucide-react";
 import { type CalendarEvent, type EventType } from "@/lib/mock-data";
 import { getCalendarEvents } from "@/lib/supabase/queries";
+import { supabase } from "@/lib/supabase/client";
 import { cn, formatDate, formatTime } from "@/lib/utils";
 
 // ============================================================
-// CalendarView — day / week / month views (real Supabase data)
+// CalendarView — day / week / month views + Add event form
 // ============================================================
 
 type CalendarViewMode = "day" | "week" | "month";
@@ -72,7 +77,7 @@ const EVENT_TYPE_LABEL: Record<EventType, string> = {
   reminder: "Reminder",
 };
 
-// --- Date helpers (no date-fns dependency) ------------------------------
+// --- Date helpers ---------------------------------------------------------
 
 function startOfDay(d: Date): Date {
   const x = new Date(d);
@@ -121,6 +126,12 @@ function formatHourLabel(hour: number): string {
   return `${hour} AM`;
 }
 
+function toDateTimeLocal(date: Date): string {
+  const offset = date.getTimezoneOffset() * 60000;
+  const local = new Date(date.getTime() - offset);
+  return local.toISOString().slice(0, 16);
+}
+
 // --- Main component -------------------------------------------------------
 
 export function CalendarView() {
@@ -128,6 +139,7 @@ export function CalendarView() {
   const [status, setStatus] = useState<LoadStatus>("loading");
   const [viewMode, setViewMode] = useState<CalendarViewMode>("week");
   const [focusDate, setFocusDate] = useState<Date>(new Date());
+  const [showAddModal, setShowAddModal] = useState(false);
 
   const fetchEvents = useCallback(async () => {
     setStatus("loading");
@@ -139,6 +151,40 @@ export function CalendarView() {
   useEffect(() => {
     fetchEvents();
   }, [fetchEvents]);
+
+  const handleCreateEvent = useCallback(
+    async (data: {
+      title: string;
+      type: EventType;
+      startTime: string;
+      endTime: string;
+      location: string | null;
+      note: string | null;
+    }) => {
+      const { error } = await supabase.from("calendar_events").insert({
+        title: data.title,
+        type: data.type,
+        start_time: data.startTime,
+        end_time: data.endTime,
+        location: data.location,
+        note: data.note,
+      });
+
+      if (error) {
+        console.error("[NEGM OS] createEvent error:", error.message);
+        return false;
+      }
+
+      await supabase.from("activity_log").insert({
+        kind: "calendar",
+        description: `New event: ${data.title}`,
+      });
+
+      await fetchEvents();
+      return true;
+    },
+    [fetchEvents],
+  );
 
   const goPrev = () => {
     if (viewMode === "day") setFocusDate((d) => addDays(d, -1));
@@ -243,6 +289,13 @@ export function CalendarView() {
           >
             <ChevronRight className="h-4 w-4" strokeWidth={1.5} />
           </button>
+          <button
+            onClick={() => setShowAddModal(true)}
+            className="inline-flex items-center gap-1.5 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-[11px] font-medium uppercase tracking-widest text-emerald-300 transition-all hover:bg-emerald-500/20 hover:shadow-glow-sm"
+          >
+            <Plus className="h-3 w-3" strokeWidth={1.5} />
+            Add
+          </button>
         </div>
       </motion.section>
 
@@ -292,6 +345,16 @@ export function CalendarView() {
           );
         })}
       </div>
+
+      {/* Add event modal */}
+      <AnimatePresence>
+        {showAddModal && (
+          <AddEventModal
+            onClose={() => setShowAddModal(false)}
+            onSubmit={handleCreateEvent}
+          />
+        )}
+      </AnimatePresence>
     </div>
   );
 }
@@ -325,7 +388,7 @@ function ViewTab({
   );
 }
 
-// --- Day view — hourly timeline ------------------------------------------
+// --- Day view -------------------------------------------------------------
 
 function DayView({
   focusDate,
@@ -401,7 +464,7 @@ function DayView({
   );
 }
 
-// --- Week view — 7-column grid -------------------------------------------
+// --- Week view ------------------------------------------------------------
 
 function WeekView({
   focusDate,
@@ -473,7 +536,7 @@ function WeekView({
   );
 }
 
-// --- Month view — 6-week calendar grid ----------------------------------
+// --- Month view -----------------------------------------------------------
 
 function MonthView({
   focusDate,
@@ -629,7 +692,7 @@ function EventCard({ event }: { event: CalendarEvent }) {
   );
 }
 
-// --- Week event pill (compact) -------------------------------------------
+// --- Week event pill -----------------------------------------------------
 
 function WeekEventPill({ event }: { event: CalendarEvent }) {
   const styles = EVENT_TYPE_STYLES[event.type];
@@ -661,5 +724,301 @@ function WeekEventPill({ event }: { event: CalendarEvent }) {
         </p>
       </div>
     </div>
+  );
+}
+
+// --- Add event modal ----------------------------------------------------
+
+interface AddEventData {
+  title: string;
+  type: EventType;
+  startTime: string;
+  endTime: string;
+  location: string | null;
+  note: string | null;
+}
+
+function AddEventModal({
+  onClose,
+  onSubmit,
+}: {
+  onClose: () => void;
+  onSubmit: (data: AddEventData) => Promise<boolean>;
+}) {
+  const now = new Date();
+  const defaultStart = new Date(now.getTime() + 60 * 60 * 1000);
+  const defaultEnd = new Date(now.getTime() + 2 * 60 * 60 * 1000);
+
+  const [title, setTitle] = useState("");
+  const [type, setType] = useState<EventType>("personal");
+  const [startTime, setStartTime] = useState(toDateTimeLocal(defaultStart));
+  const [endTime, setEndTime] = useState(toDateTimeLocal(defaultEnd));
+  const [location, setLocation] = useState("");
+  const [note, setNote] = useState("");
+  const [processing, setProcessing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+
+    if (!title.trim()) {
+      setError("Title is required.");
+      return;
+    }
+
+    if (!startTime || !endTime) {
+      setError("Start and end times are required.");
+      return;
+    }
+
+    const startMs = new Date(startTime).getTime();
+    const endMs = new Date(endTime).getTime();
+
+    if (endMs <= startMs) {
+      setError("End time must be after start time.");
+      return;
+    }
+
+    setProcessing(true);
+    setError(null);
+
+    const success = await onSubmit({
+      title: title.trim(),
+      type,
+      startTime: new Date(startTime).toISOString(),
+      endTime: new Date(endTime).toISOString(),
+      location: location.trim() || null,
+      note: note.trim() || null,
+    });
+
+    setProcessing(false);
+
+    if (success) {
+      onClose();
+    } else {
+      setError("Failed to create event. Try again.");
+    }
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === "Escape" && !processing) {
+      onClose();
+    }
+  };
+
+  return (
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.2 }}
+      className="fixed inset-0 z-50 flex items-center justify-center p-4"
+    >
+      <div
+        aria-hidden
+        onClick={() => !processing && onClose()}
+        className="absolute inset-0 bg-surface-void/70 backdrop-blur-sm"
+      />
+
+      <motion.div
+        initial={{ opacity: 0, scale: 0.96, y: 8 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        exit={{ opacity: 0, scale: 0.96, y: 8 }}
+        transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
+        className="relative z-10 w-full max-w-md overflow-hidden rounded-xl border border-line-default bg-surface-panel/95 shadow-elev-4 backdrop-blur-xl"
+      >
+        {/* Header */}
+        <div className="flex items-center justify-between border-b border-line-subtle px-5 py-4">
+          <div className="flex items-center gap-2">
+            <div className="flex h-7 w-7 items-center justify-center rounded-full border border-emerald-500/30 bg-emerald-500/10">
+              <Plus className="h-3.5 w-3.5 text-emerald-300" strokeWidth={1.5} />
+            </div>
+            <h3 className="text-[13px] font-medium text-ink-primary">
+              Add Event
+            </h3>
+          </div>
+          <button
+            onClick={onClose}
+            disabled={processing}
+            className="flex h-7 w-7 items-center justify-center rounded-md text-ink-tertiary transition-colors hover:bg-surface-hover hover:text-ink-primary disabled:opacity-40"
+            aria-label="Close"
+          >
+            <X className="h-3.5 w-3.5" strokeWidth={1.5} />
+          </button>
+        </div>
+
+        {/* Form */}
+        <form onSubmit={handleSubmit} onKeyDown={handleKeyDown}>
+          <div className="flex max-h-[60vh] flex-col gap-4 overflow-y-auto px-5 py-5">
+            {/* Title */}
+            <div className="flex flex-col gap-1.5">
+              <label
+                htmlFor="event-title"
+                className="font-mono text-[10px] uppercase tracking-widest text-ink-tertiary"
+              >
+                Title <span className="text-status-danger">*</span>
+              </label>
+              <input
+                id="event-title"
+                type="text"
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder="What's the event?"
+                autoFocus
+                disabled={processing}
+                className="rounded-lg border border-line-subtle bg-surface-panel/60 px-3 py-2 text-[13px] text-ink-primary placeholder:text-ink-quaternary focus:border-emerald-500/40 focus:outline-none focus:bg-surface-panel/80 disabled:opacity-60"
+                style={{ boxShadow: "none" }}
+              />
+            </div>
+
+            {/* Type */}
+            <div className="flex flex-col gap-1.5">
+              <label className="font-mono text-[10px] uppercase tracking-widest text-ink-tertiary">
+                Type
+              </label>
+              <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-5">
+                {(Object.keys(EVENT_TYPE_LABEL) as EventType[]).map((t) => {
+                  const styles = EVENT_TYPE_STYLES[t];
+                  return (
+                    <button
+                      key={t}
+                      type="button"
+                      onClick={() => setType(t)}
+                      disabled={processing}
+                      className={cn(
+                        "rounded-md border px-2 py-1.5 text-[10px] font-medium uppercase tracking-widest transition-all disabled:opacity-60",
+                        type === t
+                          ? cn(styles.bg, styles.text, styles.border)
+                          : "border-line-subtle text-ink-tertiary hover:border-line-strong hover:text-ink-secondary",
+                      )}
+                    >
+                      {EVENT_TYPE_LABEL[t]}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Start time */}
+            <div className="flex flex-col gap-1.5">
+              <label
+                htmlFor="event-start"
+                className="font-mono text-[10px] uppercase tracking-widest text-ink-tertiary"
+              >
+                Start <span className="text-status-danger">*</span>
+              </label>
+              <input
+                id="event-start"
+                type="datetime-local"
+                value={startTime}
+                onChange={(e) => setStartTime(e.target.value)}
+                disabled={processing}
+                className="rounded-lg border border-line-subtle bg-surface-panel/60 px-3 py-2 text-[13px] text-ink-primary focus:border-emerald-500/40 focus:outline-none focus:bg-surface-panel/80 disabled:opacity-60 [color-scheme:dark]"
+                style={{ boxShadow: "none" }}
+              />
+            </div>
+
+            {/* End time */}
+            <div className="flex flex-col gap-1.5">
+              <label
+                htmlFor="event-end"
+                className="font-mono text-[10px] uppercase tracking-widest text-ink-tertiary"
+              >
+                End <span className="text-status-danger">*</span>
+              </label>
+              <input
+                id="event-end"
+                type="datetime-local"
+                value={endTime}
+                onChange={(e) => setEndTime(e.target.value)}
+                disabled={processing}
+                className="rounded-lg border border-line-subtle bg-surface-panel/60 px-3 py-2 text-[13px] text-ink-primary focus:border-emerald-500/40 focus:outline-none focus:bg-surface-panel/80 disabled:opacity-60 [color-scheme:dark]"
+                style={{ boxShadow: "none" }}
+              />
+            </div>
+
+            {/* Location */}
+            <div className="flex flex-col gap-1.5">
+              <label
+                htmlFor="event-location"
+                className="font-mono text-[10px] uppercase tracking-widest text-ink-tertiary"
+              >
+                Location <span className="text-ink-quaternary">(optional)</span>
+              </label>
+              <div className="flex items-center gap-2 rounded-lg border border-line-subtle bg-surface-panel/60 px-3 py-2 focus-within:border-emerald-500/40 focus-within:bg-surface-panel/80">
+                <MapPin className="h-3.5 w-3.5 text-ink-tertiary" strokeWidth={1.5} />
+                <input
+                  id="event-location"
+                  type="text"
+                  value={location}
+                  onChange={(e) => setLocation(e.target.value)}
+                  placeholder="Where?"
+                  disabled={processing}
+                  className="flex-1 bg-transparent text-[13px] text-ink-primary placeholder:text-ink-quaternary focus:outline-none disabled:opacity-60"
+                  style={{ boxShadow: "none" }}
+                />
+              </div>
+            </div>
+
+            {/* Note */}
+            <div className="flex flex-col gap-1.5">
+              <label
+                htmlFor="event-note"
+                className="font-mono text-[10px] uppercase tracking-widest text-ink-tertiary"
+              >
+                Note <span className="text-ink-quaternary">(optional)</span>
+              </label>
+              <textarea
+                id="event-note"
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                placeholder="Additional context…"
+                rows={2}
+                disabled={processing}
+                className="resize-none rounded-lg border border-line-subtle bg-surface-panel/60 px-3 py-2 text-[13px] text-ink-primary placeholder:text-ink-quaternary focus:border-emerald-500/40 focus:outline-none focus:bg-surface-panel/80 disabled:opacity-60"
+                style={{ boxShadow: "none" }}
+              />
+            </div>
+
+            {/* Error */}
+            {error && (
+              <div className="flex items-center gap-2 rounded-md border border-status-danger/20 bg-status-danger/5 px-3 py-2">
+                <AlertCircle className="h-3 w-3 shrink-0 text-status-danger" strokeWidth={1.5} />
+                <p className="text-[11px] text-status-danger">{error}</p>
+              </div>
+            )}
+          </div>
+
+          {/* Footer */}
+          <div className="flex items-center justify-end gap-2 border-t border-line-subtle px-5 py-3">
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={processing}
+              className="rounded-md border border-line-subtle bg-surface-panel/60 px-3 py-1.5 text-[12px] text-ink-secondary transition-colors hover:bg-surface-elevated hover:text-ink-primary disabled:opacity-40"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={processing || !title.trim()}
+              className="inline-flex items-center gap-1.5 rounded-md border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-[12px] font-medium text-emerald-300 transition-all hover:bg-emerald-500/20 hover:shadow-glow-sm disabled:opacity-60"
+            >
+              {processing ? (
+                <>
+                  <Loader2 className="h-3 w-3 animate-spin" strokeWidth={1.5} />
+                  Saving…
+                </>
+              ) : (
+                <>
+                  <Check className="h-3 w-3" strokeWidth={1.5} />
+                  Create event
+                </>
+              )}
+            </button>
+          </div>
+        </form>
+      </motion.div>
+    </motion.div>
   );
 }
