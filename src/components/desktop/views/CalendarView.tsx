@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { motion, AnimatePresence } from "motion/react";
 import {
   CalendarDays,
@@ -9,38 +9,20 @@ import {
   ChevronRight,
   Clock,
   Columns3,
+  Loader2,
   MapPin,
   type LucideIcon,
 } from "lucide-react";
-import {
-  CALENDAR_EVENTS,
-  type CalendarEvent,
-  type EventType,
-} from "@/lib/mock-data";
+import { type CalendarEvent, type EventType } from "@/lib/mock-data";
+import { getCalendarEvents } from "@/lib/supabase/queries";
 import { cn, formatDate, formatTime } from "@/lib/utils";
 
 // ============================================================
-// CalendarView — day / week / month views
+// CalendarView — day / week / month views (real Supabase data)
 // ============================================================
-//
-// ⚠ Demo data — schedule is mock and not persisted.
-//
-// Three view modes:
-//   Day   — hourly timeline (7 AM → 11 PM), events positioned by hour
-//   Week  — 7-column grid, today's column highlighted
-//   Month — 6-week calendar grid, today's cell highlighted
-//
-// Color coding (consistent across all views):
-//   shift       → emerald  (clinic / work)
-//   lecture     → blue     (university)
-//   appointment → purple   (medical / professional)
-//   personal    → orange   (gym, family, etc.)
-//   reminder    → amber    (bills, renewals)
-//
-// Navigation: prev/next steps by 1 day, 1 week, or 1 month
-// (depending on current view). "Today" jumps to today.
 
 type CalendarViewMode = "day" | "week" | "month";
+type LoadStatus = "loading" | "ready" | "error";
 
 interface EventTypeStyle {
   bg: string;
@@ -90,7 +72,7 @@ const EVENT_TYPE_LABEL: Record<EventType, string> = {
   reminder: "Reminder",
 };
 
-// --- Date helpers (no date-fns dependency for milestone 1) --------------
+// --- Date helpers (no date-fns dependency) ------------------------------
 
 function startOfDay(d: Date): Date {
   const x = new Date(d);
@@ -99,7 +81,6 @@ function startOfDay(d: Date): Date {
 }
 
 function startOfWeek(d: Date): Date {
-  // Week starts Monday. JS getDay: 0=Sunday, 1=Monday, ..., 6=Saturday
   const x = startOfDay(d);
   const day = x.getDay();
   const diff = day === 0 ? -6 : 1 - day;
@@ -143,8 +124,21 @@ function formatHourLabel(hour: number): string {
 // --- Main component -------------------------------------------------------
 
 export function CalendarView() {
+  const [events, setEvents] = useState<CalendarEvent[]>([]);
+  const [status, setStatus] = useState<LoadStatus>("loading");
   const [viewMode, setViewMode] = useState<CalendarViewMode>("week");
   const [focusDate, setFocusDate] = useState<Date>(new Date());
+
+  const fetchEvents = useCallback(async () => {
+    setStatus("loading");
+    const data = await getCalendarEvents();
+    setEvents(data);
+    setStatus("ready");
+  }, []);
+
+  useEffect(() => {
+    fetchEvents();
+  }, [fetchEvents]);
 
   const goPrev = () => {
     if (viewMode === "day") setFocusDate((d) => addDays(d, -1));
@@ -191,12 +185,12 @@ export function CalendarView() {
           Calendar
         </h1>
         <p className="flex items-center gap-2 text-[13px] text-ink-tertiary">
-          <span className="inline-block h-1 w-1 rounded-full bg-amber-400/60" />
-          Demo data · Schedule is not persisted
+          <span className="inline-block h-1 w-1 rounded-full bg-emerald-400/60" />
+          Synced with Supabase · Events persist
         </p>
       </motion.section>
 
-      {/* Toolbar — view tabs + title + navigation */}
+      {/* Toolbar */}
       <motion.section
         initial={{ opacity: 0, y: 8 }}
         animate={{ opacity: 1, y: 0 }}
@@ -252,22 +246,35 @@ export function CalendarView() {
         </div>
       </motion.section>
 
-      {/* View content — crossfades between modes */}
-      <AnimatePresence mode="wait">
-        <motion.div
-          key={viewMode}
-          initial={{ opacity: 0, y: 6 }}
-          animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, y: -6 }}
-          transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
-        >
-          {viewMode === "day" && <DayView focusDate={focusDate} />}
-          {viewMode === "week" && <WeekView focusDate={focusDate} />}
-          {viewMode === "month" && <MonthView focusDate={focusDate} />}
-        </motion.div>
-      </AnimatePresence>
+      {/* View content */}
+      {status === "loading" ? (
+        <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-line-subtle bg-surface-panel/40 py-16 text-center">
+          <Loader2 className="h-6 w-6 animate-spin text-ink-tertiary" strokeWidth={1.5} />
+          <p className="text-[13px] text-ink-tertiary">Loading events…</p>
+        </div>
+      ) : (
+        <AnimatePresence mode="wait">
+          <motion.div
+            key={viewMode}
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
+          >
+            {viewMode === "day" && (
+              <DayView focusDate={focusDate} events={events} />
+            )}
+            {viewMode === "week" && (
+              <WeekView focusDate={focusDate} events={events} />
+            )}
+            {viewMode === "month" && (
+              <MonthView focusDate={focusDate} events={events} />
+            )}
+          </motion.div>
+        </AnimatePresence>
+      )}
 
-      {/* Legend — color key at the bottom */}
+      {/* Legend */}
       <div className="flex flex-wrap items-center gap-3 px-1">
         <span className="font-mono text-[10px] uppercase tracking-widest text-ink-quaternary">
           Legend
@@ -320,23 +327,30 @@ function ViewTab({
 
 // --- Day view — hourly timeline ------------------------------------------
 
-function DayView({ focusDate }: { focusDate: Date }) {
+function DayView({
+  focusDate,
+  events,
+}: {
+  focusDate: Date;
+  events: CalendarEvent[];
+}) {
   const dayStart = startOfDay(focusDate);
   const dayEnd = addDays(dayStart, 1);
 
-  const events = CALENDAR_EVENTS.filter((e) => {
-    const start = new Date(e.start);
-    return start >= dayStart && start < dayEnd;
-  }).sort(
-    (a, b) => new Date(a.start).getTime() - new Date(b.start).getTime(),
-  );
+  const dayEvents = events
+    .filter((e) => {
+      const start = new Date(e.start);
+      return start >= dayStart && start < dayEnd;
+    })
+    .sort(
+      (a, b) => new Date(a.start).getTime() - new Date(b.start).getTime(),
+    );
 
-  // Hours from 7 AM to 11 PM (17 hours)
   const hours = Array.from({ length: 17 }, (_, i) => i + 7);
 
   return (
     <div className="rounded-xl border border-line-subtle bg-surface-panel/40 p-4">
-      {events.length === 0 ? (
+      {dayEvents.length === 0 ? (
         <div className="flex flex-col items-center justify-center gap-2 py-16 text-center">
           <CalendarDays
             className="h-6 w-6 text-ink-quaternary"
@@ -354,7 +368,7 @@ function DayView({ focusDate }: { focusDate: Date }) {
             const hourEnd = new Date(dayStart);
             hourEnd.setHours(hour + 1, 0, 0, 0);
 
-            const eventsInHour = events.filter((e) => {
+            const eventsInHour = dayEvents.filter((e) => {
               const start = new Date(e.start);
               return start >= hourStart && start < hourEnd;
             });
@@ -389,7 +403,13 @@ function DayView({ focusDate }: { focusDate: Date }) {
 
 // --- Week view — 7-column grid -------------------------------------------
 
-function WeekView({ focusDate }: { focusDate: Date }) {
+function WeekView({
+  focusDate,
+  events,
+}: {
+  focusDate: Date;
+  events: CalendarEvent[];
+}) {
   const weekStart = startOfWeek(focusDate);
   const days = Array.from({ length: 7 }, (_, i) => addDays(weekStart, i));
   const today = new Date();
@@ -400,13 +420,15 @@ function WeekView({ focusDate }: { focusDate: Date }) {
         {days.map((day) => {
           const dayStart = startOfDay(day);
           const dayEnd = addDays(dayStart, 1);
-          const events = CALENDAR_EVENTS.filter((e) => {
-            const start = new Date(e.start);
-            return start >= dayStart && start < dayEnd;
-          }).sort(
-            (a, b) =>
-              new Date(a.start).getTime() - new Date(b.start).getTime(),
-          );
+          const dayEvents = events
+            .filter((e) => {
+              const start = new Date(e.start);
+              return start >= dayStart && start < dayEnd;
+            })
+            .sort(
+              (a, b) =>
+                new Date(a.start).getTime() - new Date(b.start).getTime(),
+            );
           const isToday = isSameDay(day, today);
 
           return (
@@ -434,11 +456,11 @@ function WeekView({ focusDate }: { focusDate: Date }) {
                   {day.getDate()}
                 </span>
               </div>
-              {events.length === 0 ? (
+              {dayEvents.length === 0 ? (
                 <div className="flex-1" />
               ) : (
                 <div className="flex flex-col gap-1">
-                  {events.map((event) => (
+                  {dayEvents.map((event) => (
                     <WeekEventPill key={event.id} event={event} />
                   ))}
                 </div>
@@ -453,18 +475,22 @@ function WeekView({ focusDate }: { focusDate: Date }) {
 
 // --- Month view — 6-week calendar grid ----------------------------------
 
-function MonthView({ focusDate }: { focusDate: Date }) {
+function MonthView({
+  focusDate,
+  events,
+}: {
+  focusDate: Date;
+  events: CalendarEvent[];
+}) {
   const monthStart = startOfMonth(focusDate);
   const today = new Date();
 
-  // Build a 6-week grid starting from the Monday on or before the 1st
   const gridStart = startOfWeek(monthStart);
   const days = Array.from({ length: 42 }, (_, i) => addDays(gridStart, i));
   const weekdays = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
   return (
     <div className="rounded-xl border border-line-subtle bg-surface-panel/40 p-3">
-      {/* Weekday header */}
       <div className="grid grid-cols-7 gap-1 border-b border-line-subtle pb-2">
         {weekdays.map((day) => (
           <div
@@ -475,12 +501,11 @@ function MonthView({ focusDate }: { focusDate: Date }) {
           </div>
         ))}
       </div>
-      {/* Day cells */}
       <div className="grid grid-cols-7 gap-1 pt-1">
         {days.map((day) => {
           const dayStart = startOfDay(day);
           const dayEnd = addDays(dayStart, 1);
-          const events = CALENDAR_EVENTS.filter((e) => {
+          const dayEvents = events.filter((e) => {
             const start = new Date(e.start);
             return start >= dayStart && start < dayEnd;
           });
@@ -511,9 +536,9 @@ function MonthView({ focusDate }: { focusDate: Date }) {
               >
                 {day.getDate()}
               </span>
-              {events.length > 0 && (
+              {dayEvents.length > 0 && (
                 <div className="flex flex-col gap-0.5">
-                  {events.slice(0, 3).map((event) => {
+                  {dayEvents.slice(0, 3).map((event) => {
                     const styles = EVENT_TYPE_STYLES[event.type];
                     return (
                       <div
@@ -534,9 +559,9 @@ function MonthView({ focusDate }: { focusDate: Date }) {
                       </div>
                     );
                   })}
-                  {events.length > 3 && (
+                  {dayEvents.length > 3 && (
                     <span className="px-1 text-[9px] text-ink-quaternary">
-                      +{events.length - 3} more
+                      +{dayEvents.length - 3} more
                     </span>
                   )}
                 </div>
