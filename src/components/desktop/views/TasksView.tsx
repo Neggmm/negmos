@@ -1,30 +1,32 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { motion, AnimatePresence } from "motion/react";
 import {
   CalendarClock,
   Check,
   CheckCircle2,
   ListTodo,
+  Loader2,
   Plus,
 } from "lucide-react";
-import { TASKS, type Task, type TaskPriority } from "@/lib/mock-data";
+import { type Task, type TaskPriority } from "@/lib/mock-data";
+import {
+  getTasks,
+  toggleTask as toggleTaskInDb,
+} from "@/lib/supabase/queries";
 import { cn, formatRelativeTime, isToday } from "@/lib/utils";
 
 // ============================================================
-// TasksView — tasks and reminders
+// TasksView — tasks and reminders (real Supabase data)
 // ============================================================
 //
-// ⚠ Demo data — tasks are mock. Local toggle-complete works;
-//   refresh resets. Persistence lands in milestone 2.
-//
-// Filter tabs: All / Pending / Completed (with live counts)
-// Each task row: circle toggle, title, priority badge, due date
-// Priority colors: urgent=red, high=orange, medium=blue, low=gray
-// Due date coloring: overdue=red, today=amber, future=neutral
+// Fetches tasks from Supabase on mount. Toggles are optimistic:
+// the UI updates immediately, then the DB mutation runs. If the
+// mutation fails, we revert the UI and the user can try again.
 
 type FilterMode = "all" | "pending" | "completed";
+type LoadStatus = "loading" | "ready" | "error";
 
 interface PriorityStyle {
   bg: string;
@@ -62,7 +64,6 @@ const PRIORITY_LABEL: Record<TaskPriority, string> = {
   low: "Low",
 };
 
-// Lower number = higher priority (sorts first)
 const PRIORITY_ORDER: Record<TaskPriority, number> = {
   urgent: 0,
   high: 1,
@@ -71,13 +72,23 @@ const PRIORITY_ORDER: Record<TaskPriority, number> = {
 };
 
 export function TasksView() {
-  const [tasks, setTasks] = useState<Task[]>(TASKS);
+  const [tasks, setTasks] = useState<Task[]>([]);
+  const [status, setStatus] = useState<LoadStatus>("loading");
   const [filter, setFilter] = useState<FilterMode>("pending");
 
-  // Filter + sort. Pending: by priority asc, then due date asc.
-  // Completed: by due date desc (most recent first as a proxy for
-  // completion order, since we don't store completedAt yet).
-  // All: same as pending but includes completed tasks.
+  // Fetch tasks from Supabase
+  const fetchTasks = useCallback(async () => {
+    setStatus("loading");
+    const data = await getTasks();
+    setTasks(data);
+    setStatus("ready");
+  }, []);
+
+  useEffect(() => {
+    fetchTasks();
+  }, [fetchTasks]);
+
+  // Filter + sort
   const filtered = useMemo(() => {
     let list = tasks;
     if (filter === "pending") list = tasks.filter((t) => !t.completed);
@@ -100,7 +111,6 @@ export function TasksView() {
     });
   }, [tasks, filter]);
 
-  // Live counts for the filter tabs
   const counts = useMemo(
     () => ({
       all: tasks.length,
@@ -110,11 +120,31 @@ export function TasksView() {
     [tasks],
   );
 
-  const toggleTask = (id: string) => {
-    setTasks((prev) =>
-      prev.map((t) => (t.id === id ? { ...t, completed: !t.completed } : t)),
-    );
-  };
+  // Optimistic toggle
+  const handleToggle = useCallback(
+    async (id: string, currentCompleted: boolean) => {
+      const newCompleted = !currentCompleted;
+
+      // Optimistic: update UI immediately
+      setTasks((prev) =>
+        prev.map((t) =>
+          t.id === id ? { ...t, completed: newCompleted } : t,
+        ),
+      );
+
+      // Mutate in DB
+      const success = await toggleTaskInDb(id, newCompleted);
+      if (!success) {
+        // Revert on error
+        setTasks((prev) =>
+          prev.map((t) =>
+            t.id === id ? { ...t, completed: currentCompleted } : t,
+          ),
+        );
+      }
+    },
+    [],
+  );
 
   return (
     <div className="mx-auto flex max-w-4xl flex-col gap-6 p-6 sm:p-10">
@@ -132,12 +162,12 @@ export function TasksView() {
           Tasks
         </h1>
         <p className="flex items-center gap-2 text-[13px] text-ink-tertiary">
-          <span className="inline-block h-1 w-1 rounded-full bg-amber-400/60" />
-          Demo data · Local changes only · Refresh resets
+          <span className="inline-block h-1 w-1 rounded-full bg-emerald-400/60" />
+          Synced with Supabase · Toggles persist
         </p>
       </motion.section>
 
-      {/* Toolbar — filter tabs + add task */}
+      {/* Toolbar */}
       <motion.section
         initial={{ opacity: 0, y: 8 }}
         animate={{ opacity: 1, y: 0 }}
@@ -181,16 +211,25 @@ export function TasksView() {
         transition={{ duration: 0.5, delay: 0.2, ease: [0.16, 1, 0.3, 1] }}
         className="flex flex-col rounded-xl border border-line-subtle bg-surface-panel/40 p-2"
       >
-        {filtered.length === 0 ? (
+        {status === "loading" && (
+          <div className="flex flex-col items-center justify-center gap-2 py-12 text-center">
+            <Loader2 className="h-5 w-5 animate-spin text-ink-tertiary" strokeWidth={1.5} />
+            <p className="text-[12px] text-ink-tertiary">Loading tasks…</p>
+          </div>
+        )}
+
+        {status === "ready" && filtered.length === 0 && (
           <EmptyState filter={filter} />
-        ) : (
+        )}
+
+        {status === "ready" && filtered.length > 0 && (
           <ul className="flex flex-col">
             <AnimatePresence initial={false}>
               {filtered.map((task) => (
                 <TaskRow
                   key={task.id}
                   task={task}
-                  onToggle={() => toggleTask(task.id)}
+                  onToggle={() => handleToggle(task.id, task.completed)}
                 />
               ))}
             </AnimatePresence>
@@ -200,8 +239,8 @@ export function TasksView() {
 
       {/* Hint */}
       <p className="flex items-center gap-2 font-mono text-[10px] uppercase tracking-widest text-ink-quaternary">
-        <span className="inline-block h-1 w-1 rounded-full bg-amber-400/60" />
-        Click the circle to toggle completion
+        <span className="inline-block h-1 w-1 rounded-full bg-emerald-400/60" />
+        Click the circle to toggle completion · Saved automatically
       </p>
     </div>
   );
@@ -258,8 +297,6 @@ function TaskRow({
   const overdue = due !== null && !task.completed && due.getTime() < Date.now();
   const dueToday = due !== null && isToday(due.toISOString());
 
-  // Build the due-date prefix: "Overdue · " for past due, "Today · "
-  // for today, otherwise empty. The relative time follows.
   const duePrefix = overdue
     ? "Overdue · "
     : dueToday && !task.completed
@@ -275,7 +312,6 @@ function TaskRow({
       transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
       className="flex items-start gap-3 border-t border-line-subtle/50 px-3 py-3 transition-colors first:border-t-0 hover:bg-surface-hover/30"
     >
-      {/* Toggle circle */}
       <button
         onClick={onToggle}
         aria-label={task.completed ? "Mark as pending" : "Mark as completed"}
@@ -291,7 +327,6 @@ function TaskRow({
         )}
       </button>
 
-      {/* Content */}
       <div className="min-w-0 flex-1">
         <div className="flex items-start justify-between gap-2">
           <p
@@ -335,9 +370,7 @@ function TaskRow({
           {task.note && (
             <>
               <span className="text-ink-quaternary">·</span>
-              <span className="truncate text-ink-tertiary">
-                {task.note}
-              </span>
+              <span className="truncate text-ink-tertiary">{task.note}</span>
             </>
           )}
         </div>
