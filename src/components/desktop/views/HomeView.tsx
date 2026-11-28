@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { motion } from "motion/react";
 import {
   Activity,
@@ -9,6 +9,7 @@ import {
   CalendarDays,
   Clock,
   ListTodo,
+  Loader2,
   Plus,
   TrendingUp,
   Wallet,
@@ -16,16 +17,19 @@ import {
 } from "lucide-react";
 import { useOs } from "@/store/os-context";
 import {
-  CALENDAR_EVENTS,
-  CURRENT_BALANCE,
-  MONTHLY_SUMMARY,
-  RECENT_ACTIVITY,
-  SAVINGS_BALANCE,
-  TOTAL_INCOMING,
-  TOTAL_OUTSTANDING,
   type ActivityKind,
   type EventType,
 } from "@/lib/mock-data";
+import {
+  getProfile,
+  getDebts,
+  getPayments,
+  getIncomingMoney,
+  getCalendarEvents,
+  getActivityLog,
+  type Profile,
+} from "@/lib/supabase/queries";
+import type { CalendarEvent, Debt, PaymentRecord, IncomingMoney, ActivityItem } from "@/lib/mock-data";
 import {
   cn,
   formatCurrency,
@@ -38,31 +42,57 @@ import {
 } from "@/lib/utils";
 
 // ============================================================
-// HomeView — the personalized desktop dashboard
+// HomeView — personalized dashboard (real Supabase data)
 // ============================================================
 //
-// Layout (top → bottom):
-//   1. Hero — greeting + live clock + long date
-//   2. Stat cards (4 across on desktop) — balance, savings,
-//      outstanding, incoming. Balance has a sparkline.
-//   3. Two-column — upcoming schedule + recent activity
-//   4. Quick actions row
-//   5. Subtle demo-data disclaimer
-//
-// Each section fades in with a small staggered delay so the
-// dashboard "loads" cinematically when the user enters Home.
+// Fetches: profile, debts, payments, incoming, events, activity_log.
+// Computes: total outstanding, total incoming, monthly trend sparkline.
+// All in parallel via Promise.all for fastest load.
+
+type LoadStatus = "loading" | "ready" | "error";
 
 export function HomeView() {
-  const { setActiveView } = useOs();
+  const { setActiveView, user } = useOs();
   const [now, setNow] = useState<Date | null>(null);
+  const [status, setStatus] = useState<LoadStatus>("loading");
 
-  // Tick the clock every second. Initial state is null on the
-  // server to avoid hydration mismatches (see TopBar.tsx).
+  const [profile, setProfile] = useState<Profile | null>(null);
+  const [debts, setDebts] = useState<Debt[]>([]);
+  const [payments, setPayments] = useState<PaymentRecord[]>([]);
+  const [incoming, setIncoming] = useState<IncomingMoney[]>([]);
+  const [events, setEvents] = useState<CalendarEvent[]>([]);
+  const [activity, setActivity] = useState<ActivityItem[]>([]);
+
+  // Tick the clock every second
   useEffect(() => {
     setNow(new Date());
     const id = setInterval(() => setNow(new Date()), 1000);
     return () => clearInterval(id);
   }, []);
+
+  // Fetch all data in parallel
+  const fetchAll = useCallback(async () => {
+    setStatus("loading");
+    const [p, d, pay, inc, evts, act] = await Promise.all([
+      getProfile(),
+      getDebts(),
+      getPayments(20),
+      getIncomingMoney(),
+      getCalendarEvents(),
+      getActivityLog(10),
+    ]);
+    setProfile(p);
+    setDebts(d);
+    setPayments(pay);
+    setIncoming(inc);
+    setEvents(evts);
+    setActivity(act);
+    setStatus("ready");
+  }, []);
+
+  useEffect(() => {
+    fetchAll();
+  }, [fetchAll]);
 
   // Compute greeting from hour of day
   const hour = now?.getHours() ?? 12;
@@ -75,14 +105,67 @@ export function HomeView() {
           ? "Good afternoon"
           : "Good evening";
 
-  // Sort upcoming events: those starting within the last hour or in
-  // the future, take the next 4.
+  // Compute totals
+  const totalOutstanding = useMemo(
+    () => debts.reduce((s, d) => s + d.outstanding, 0),
+    [debts],
+  );
+  const totalIncoming = useMemo(
+    () =>
+      incoming
+        .filter((i) => i.status === "scheduled")
+        .reduce((s, i) => s + i.amount, 0),
+    [incoming],
+  );
+
+  // Compute sparkline from payments received in the last 6 months
+  const sparklineData = useMemo(() => {
+    const nowDate = new Date();
+    const months: number[] = [];
+    for (let i = 5; i >= 0; i--) {
+      const monthStart = new Date(
+        nowDate.getFullYear(),
+        nowDate.getMonth() - i,
+        1,
+      );
+      const monthEnd = new Date(
+        nowDate.getFullYear(),
+        nowDate.getMonth() - i + 1,
+        1,
+      );
+      const total = payments
+        .filter((p) => {
+          const d = new Date(p.receivedAt);
+          return d >= monthStart && d < monthEnd;
+        })
+        .reduce((s, p) => s + p.amount, 0);
+      months.push(total);
+    }
+    return months;
+  }, [payments]);
+
+  // Upcoming events: those starting within the last hour or in the future
   const nowMs = now?.getTime() ?? Date.now();
-  const upcoming = CALENDAR_EVENTS.filter(
-    (e) => new Date(e.start).getTime() >= nowMs - 60 * 60 * 1000,
-  )
-    .sort((a, b) => new Date(a.start).getTime() - new Date(b.start).getTime())
-    .slice(0, 4);
+  const upcoming = useMemo(() => {
+    return events
+      .filter((e) => new Date(e.start).getTime() >= nowMs - 60 * 60 * 1000)
+      .sort((a, b) => new Date(a.start).getTime() - new Date(b.start).getTime())
+      .slice(0, 4);
+  }, [events, nowMs]);
+
+  if (status === "loading") {
+    return (
+      <div className="mx-auto flex max-w-6xl flex-col gap-8 p-6 sm:p-10">
+        <div className="flex flex-col items-center justify-center gap-2 py-20 text-center">
+          <Loader2
+            className="h-6 w-6 animate-spin text-ink-tertiary"
+            strokeWidth={1.5}
+          />
+          <p className="text-[13px] text-ink-tertiary">Loading dashboard…</p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="mx-auto flex max-w-6xl flex-col gap-8 p-6 sm:p-10">
@@ -98,7 +181,7 @@ export function HomeView() {
         </p>
         <h1 className="text-3xl font-light tracking-tight text-ink-primary sm:text-4xl">
           {greeting},{" "}
-          <span className="text-emerald-300">{WELCOME_NAME}</span>
+          <span className="text-emerald-300">{user.name}</span>
         </h1>
         {now && (
           <p className="mt-1 flex items-center gap-2 text-[14px] text-ink-secondary">
@@ -127,26 +210,26 @@ export function HomeView() {
       >
         <StatCard
           label="Current Balance"
-          value={formatCurrency(CURRENT_BALANCE)}
+          value={formatCurrency(profile?.current_balance ?? 0)}
           icon={Wallet}
           accent="emerald"
-          sparkline={MONTHLY_SUMMARY.trend}
+          sparkline={sparklineData}
         />
         <StatCard
           label="Savings"
-          value={formatCurrency(SAVINGS_BALANCE)}
+          value={formatCurrency(profile?.savings_balance ?? 0)}
           icon={TrendingUp}
         />
         <StatCard
           label="Outstanding Debts"
-          value={formatCurrency(TOTAL_OUTSTANDING)}
+          value={formatCurrency(totalOutstanding)}
           icon={ArrowDownLeft}
           accent="warning"
           onClick={() => setActiveView("finance")}
         />
         <StatCard
           label="Expected Incoming"
-          value={formatCurrency(TOTAL_INCOMING)}
+          value={formatCurrency(totalIncoming)}
           icon={ArrowUpRight}
           accent="emerald"
           onClick={() => setActiveView("finance")}
@@ -178,45 +261,57 @@ export function HomeView() {
               View all
             </button>
           </div>
-          <ul className="flex flex-col gap-1">
-            {upcoming.map((event) => {
-              const start = new Date(event.start);
-              const dayLabel = isToday(start)
-                ? "Today"
-                : isTomorrow(start)
-                  ? "Tomorrow"
-                  : formatDate(start, {
-                      weekday: "short",
-                      month: "short",
-                      day: "numeric",
-                    });
-              return (
-                <li
-                  key={event.id}
-                  className="flex items-center gap-3 rounded-lg px-2 py-2 transition-colors hover:bg-surface-hover/40"
-                >
-                  <div className="flex h-9 w-9 shrink-0 flex-col items-center justify-center rounded-md border border-line-subtle bg-surface-elevated">
-                    <span className="font-mono text-[8px] uppercase leading-none text-ink-tertiary">
-                      {formatDate(start, { month: "short" }).slice(0, 3)}
-                    </span>
-                    <span className="font-mono text-[13px] font-medium leading-none text-ink-primary tabular">
-                      {start.getDate()}
-                    </span>
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-[13px] text-ink-primary">
-                      {event.title}
-                    </p>
-                    <p className="truncate text-[11px] text-ink-tertiary">
-                      {dayLabel} · {formatTime(start)}
-                      {event.location ? ` · ${event.location}` : ""}
-                    </p>
-                  </div>
-                  <EventTypeBadge type={event.type} />
-                </li>
-              );
-            })}
-          </ul>
+          {upcoming.length === 0 ? (
+            <div className="flex flex-col items-center justify-center gap-2 py-8 text-center">
+              <CalendarDays
+                className="h-5 w-5 text-ink-quaternary"
+                strokeWidth={1.5}
+              />
+              <p className="text-[12px] text-ink-tertiary">
+                No upcoming events.
+              </p>
+            </div>
+          ) : (
+            <ul className="flex flex-col gap-1">
+              {upcoming.map((event) => {
+                const start = new Date(event.start);
+                const dayLabel = isToday(start)
+                  ? "Today"
+                  : isTomorrow(start)
+                    ? "Tomorrow"
+                    : formatDate(start, {
+                        weekday: "short",
+                        month: "short",
+                        day: "numeric",
+                      });
+                return (
+                  <li
+                    key={event.id}
+                    className="flex items-center gap-3 rounded-lg px-2 py-2 transition-colors hover:bg-surface-hover/40"
+                  >
+                    <div className="flex h-9 w-9 shrink-0 flex-col items-center justify-center rounded-md border border-line-subtle bg-surface-elevated">
+                      <span className="font-mono text-[8px] uppercase leading-none text-ink-tertiary">
+                        {formatDate(start, { month: "short" }).slice(0, 3)}
+                      </span>
+                      <span className="font-mono text-[13px] font-medium leading-none text-ink-primary tabular">
+                        {start.getDate()}
+                      </span>
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-[13px] text-ink-primary">
+                        {event.title}
+                      </p>
+                      <p className="truncate text-[11px] text-ink-tertiary">
+                        {dayLabel} · {formatTime(start)}
+                        {event.location ? ` · ${event.location}` : ""}
+                      </p>
+                    </div>
+                    <EventTypeBadge type={event.type} />
+                  </li>
+                );
+              })}
+            </ul>
+          )}
         </motion.section>
 
         <motion.section
@@ -231,24 +326,36 @@ export function HomeView() {
               Recent Activity
             </h2>
           </div>
-          <ul className="flex flex-col gap-1">
-            {RECENT_ACTIVITY.slice(0, 6).map((item) => (
-              <li
-                key={item.id}
-                className="flex items-center gap-3 rounded-lg px-2 py-2"
-              >
-                <ActivityIcon kind={item.kind} />
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-[13px] text-ink-secondary">
-                    {item.description}
-                  </p>
-                  <p className="text-[11px] text-ink-quaternary">
-                    {formatRelativeTime(item.timestamp)}
-                  </p>
-                </div>
-              </li>
-            ))}
-          </ul>
+          {activity.length === 0 ? (
+            <div className="flex flex-col items-center justify-center gap-2 py-8 text-center">
+              <Activity
+                className="h-5 w-5 text-ink-quaternary"
+                strokeWidth={1.5}
+              />
+              <p className="text-[12px] text-ink-tertiary">
+                No recent activity.
+              </p>
+            </div>
+          ) : (
+            <ul className="flex flex-col gap-1">
+              {activity.slice(0, 6).map((item) => (
+                <li
+                  key={item.id}
+                  className="flex items-center gap-3 rounded-lg px-2 py-2"
+                >
+                  <ActivityIcon kind={item.kind} />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-[13px] text-ink-secondary">
+                      {item.description}
+                    </p>
+                    <p className="text-[11px] text-ink-quaternary">
+                      {formatRelativeTime(item.timestamp)}
+                    </p>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
         </motion.section>
       </div>
 
@@ -280,10 +387,10 @@ export function HomeView() {
         />
       </motion.section>
 
-      {/* Demo data disclaimer — subtle but present */}
+      {/* Status indicator */}
       <p className="flex items-center gap-2 font-mono text-[10px] uppercase tracking-widest text-ink-quaternary">
-        <span className="inline-block h-1 w-1 rounded-full bg-amber-400/60" />
-        Demo data · Not connected to a real database
+        <span className="inline-block h-1 w-1 rounded-full bg-emerald-400/60" />
+        Synced with Supabase · All data is real
       </p>
     </div>
   );
@@ -353,19 +460,16 @@ function Sparkline({ data }: { data: number[] }) {
   const range = max - min || 1;
   const step = w / (data.length - 1);
 
-  // Build points list once
   const points = data.map((d, i) => {
     const x = i * step;
     const y = h - ((d - min) / range) * h;
     return { x, y };
   });
 
-  // Line path: M x,y L x,y L x,y ...
   const linePath = points
     .map((p, i) => `${i === 0 ? "M" : "L"} ${p.x.toFixed(2)},${p.y.toFixed(2)}`)
     .join(" ");
 
-  // Area path: line + close to bottom-right + bottom-left
   const areaPath = `${linePath} L ${w},${h} L 0,${h} Z`;
 
   const polylinePoints = points
