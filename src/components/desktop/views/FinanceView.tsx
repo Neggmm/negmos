@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { motion, AnimatePresence } from "motion/react";
 import {
+  AlertCircle,
   AlertTriangle,
   ArrowDownLeft,
   ArrowUpRight,
@@ -43,16 +44,8 @@ import {
 } from "@/lib/utils";
 
 // ============================================================
-// FinanceView — money management (real Supabase data)
+// FinanceView — money management (real data + Add debt form)
 // ============================================================
-//
-// Fetches profile + debts + payments + incoming on mount.
-// Mark-as-paid flow:
-//   1. markDebtAsPaid(id) — sets status='paid', outstanding=0
-//   2. Insert payment record (person_name, outstanding, method, note)
-//   3. creditCurrentBalance(outstanding) — adds to profile.current_balance
-//   4. Insert activity_log entry
-//   5. Refetch all data to sync UI with DB
 
 type LoadStatus = "loading" | "ready" | "error";
 
@@ -78,10 +71,10 @@ export function FinanceView() {
   const [status, setStatus] = useState<LoadStatus>("loading");
   const [confirmingDebtId, setConfirmingDebtId] = useState<string | null>(null);
   const [processing, setProcessing] = useState(false);
+  const [showAddModal, setShowAddModal] = useState(false);
 
   const confirmingDebt = debts.find((d) => d.id === confirmingDebtId) ?? null;
 
-  // Fetch all data
   const fetchAll = useCallback(async () => {
     setStatus("loading");
     const [p, d, pay, inc] = await Promise.all([
@@ -101,7 +94,6 @@ export function FinanceView() {
     fetchAll();
   }, [fetchAll]);
 
-  // Compute totals
   const totalOutstanding = useMemo(
     () => debts.reduce((s, d) => s + d.outstanding, 0),
     [debts],
@@ -111,35 +103,27 @@ export function FinanceView() {
     [incoming],
   );
 
-  // Monthly summary — compute from payments received this month
   const monthlySummary = useMemo(() => {
     const now = new Date();
     const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
     const income = payments
       .filter((p) => new Date(p.receivedAt) >= monthStart)
       .reduce((s, p) => s + p.amount, 0);
-    return {
-      income,
-      expenses: 0, // not tracked yet
-      net: income,
-    };
+    return { income, expenses: 0, net: income };
   }, [payments]);
 
-  // Mark-as-paid full flow
   const handleConfirmPaid = useCallback(async () => {
     if (!confirmingDebt) return;
     setProcessing(true);
 
     const outstanding = confirmingDebt.outstanding;
 
-    // 1. Mark debt as paid
     const markResult = await markDebtAsPaid(confirmingDebt.id);
     if (!markResult.success) {
       setProcessing(false);
       return;
     }
 
-    // 2. Insert payment record
     await supabase.from("payments").insert({
       person_name: confirmingDebt.personName,
       amount: outstanding,
@@ -148,20 +132,49 @@ export function FinanceView() {
       received_at: new Date().toISOString(),
     });
 
-    // 3. Credit balance
     await creditCurrentBalance(outstanding);
 
-    // 4. Add activity log
     await supabase.from("activity_log").insert({
       kind: "payment",
       description: `Received ${formatCurrency(outstanding)} from ${confirmingDebt.personName}`,
     });
 
-    // 5. Refetch + close dialog
     await fetchAll();
     setProcessing(false);
     setConfirmingDebtId(null);
   }, [confirmingDebt, fetchAll]);
+
+  const handleCreateDebt = useCallback(
+    async (data: {
+      personName: string;
+      amount: number;
+      dueDate: string | null;
+      note: string | null;
+    }) => {
+      const { error } = await supabase.from("debts").insert({
+        person_name: data.personName,
+        amount: data.amount,
+        outstanding: data.amount,
+        due_date: data.dueDate,
+        note: data.note,
+        status: "pending",
+      });
+
+      if (error) {
+        console.error("[NEGM OS] createDebt error:", error.message);
+        return false;
+      }
+
+      await supabase.from("activity_log").insert({
+        kind: "debt",
+        description: `New debt recorded — ${data.personName}, ${formatCurrency(data.amount)}`,
+      });
+
+      await fetchAll();
+      return true;
+    },
+    [fetchAll],
+  );
 
   if (status === "loading") {
     return (
@@ -191,7 +204,7 @@ export function FinanceView() {
         </h1>
         <p className="flex items-center gap-2 text-[13px] text-ink-tertiary">
           <span className="inline-block h-1 w-1 rounded-full bg-emerald-400/60" />
-          Synced with Supabase · Mark-as-paid persists
+          Synced with Supabase · Mark-as-paid and add debt persist
         </p>
       </motion.section>
 
@@ -263,8 +276,8 @@ export function FinanceView() {
             </span>
           </div>
           <button
-            onClick={() => {}}
-            className="inline-flex items-center gap-1.5 rounded-full border border-line-subtle bg-surface-panel/40 px-3 py-1.5 text-[11px] text-ink-secondary transition-all hover:border-emerald-500/30 hover:bg-emerald-500/10 hover:text-emerald-300"
+            onClick={() => setShowAddModal(true)}
+            className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-[11px] font-medium text-emerald-300 transition-all hover:bg-emerald-500/20 hover:shadow-glow-sm"
           >
             <Plus className="h-3 w-3" strokeWidth={1.5} />
             Add debt
@@ -399,6 +412,16 @@ export function FinanceView() {
           />
         )}
       </AnimatePresence>
+
+      {/* Add debt modal */}
+      <AnimatePresence>
+        {showAddModal && (
+          <AddDebtModal
+            onClose={() => setShowAddModal(false)}
+            onSubmit={handleCreateDebt}
+          />
+        )}
+      </AnimatePresence>
     </div>
   );
 }
@@ -462,313 +485,4 @@ function BalanceCard({
   );
 }
 
-// --- Monthly summary card -------------------------------------------------
-
-function MonthlySummaryCard({
-  summary,
-}: {
-  summary: { income: number; expenses: number; net: number };
-}) {
-  const isPositive = summary.net >= 0;
-  return (
-    <div className="flex flex-col gap-3 rounded-xl border border-line-subtle bg-surface-panel/40 p-5">
-      <div className="flex items-center justify-between">
-        <span className="text-[11px] uppercase tracking-widest text-ink-tertiary">
-          This Month
-        </span>
-        <CalendarClock className="h-3.5 w-3.5 text-ink-tertiary" strokeWidth={1.5} />
-      </div>
-      <div className="flex flex-col gap-1.5">
-        <SummaryRow
-          label="Income"
-          amount={summary.income}
-          icon={TrendingUp}
-          color="text-emerald-300"
-        />
-        <SummaryRow
-          label="Expenses"
-          amount={summary.expenses}
-          icon={TrendingDown}
-          color="text-status-danger"
-        />
-        <div className="my-1 h-px bg-line-subtle" />
-        <SummaryRow
-          label="Net"
-          amount={summary.net}
-          icon={isPositive ? ArrowUpRight : ArrowDownLeft}
-          color={isPositive ? "text-emerald-300" : "text-status-danger"}
-          emphasize
-        />
-      </div>
-    </div>
-  );
-}
-
-function SummaryRow({
-  label,
-  amount,
-  icon: Icon,
-  color,
-  emphasize,
-}: {
-  label: string;
-  amount: number;
-  icon: LucideIcon;
-  color: string;
-  emphasize?: boolean;
-}) {
-  return (
-    <div className="flex items-center justify-between">
-      <span
-        className={cn(
-          "flex items-center gap-2 text-[12px]",
-          emphasize ? "font-medium text-ink-primary" : "text-ink-tertiary",
-        )}
-      >
-        <Icon className={cn("h-3 w-3", color)} strokeWidth={1.5} />
-        {label}
-      </span>
-      <span
-        className={cn(
-          "font-mono text-[13px] tabular",
-          emphasize ? color : "text-ink-secondary",
-        )}
-      >
-        {amount >= 0 ? "+" : "−"}
-        {formatCurrency(Math.abs(amount))}
-      </span>
-    </div>
-  );
-}
-
-// --- Mini stat -----------------------------------------------------------
-
-function MiniStat({
-  label,
-  value,
-  icon: Icon,
-  accent = "default",
-}: {
-  label: string;
-  value: string;
-  icon: LucideIcon;
-  accent?: "emerald" | "warning" | "default";
-}) {
-  return (
-    <div className="flex items-center justify-between rounded-xl border border-line-subtle bg-surface-panel/40 p-4">
-      <div className="flex flex-col gap-1">
-        <span className="text-[11px] uppercase tracking-widest text-ink-tertiary">
-          {label}
-        </span>
-        <span className="font-mono text-[18px] font-light tabular text-ink-primary">
-          {value}
-        </span>
-      </div>
-      <Icon
-        className={cn(
-          "h-4 w-4",
-          accent === "emerald"
-            ? "text-emerald-300"
-            : accent === "warning"
-              ? "text-status-warning"
-              : "text-ink-tertiary",
-        )}
-        strokeWidth={1.5}
-      />
-    </div>
-  );
-}
-
-// --- Debt row -------------------------------------------------------------
-
-function DebtRow({
-  debt,
-  onMarkPaid,
-}: {
-  debt: Debt;
-  onMarkPaid: () => void;
-}) {
-  const isPartial = debt.outstanding < debt.amount;
-  const dueLabel = formatRelativeTime(debt.dueDate);
-  return (
-    <li className="flex items-center gap-3 rounded-lg px-2 py-2.5 transition-colors hover:bg-surface-hover/40">
-      <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-line-subtle bg-surface-elevated">
-        <span className="font-mono text-[9px] font-medium uppercase tracking-wide text-ink-secondary">
-          {initials(debt.personName)}
-        </span>
-      </div>
-      <div className="min-w-0 flex-1">
-        <p className="truncate text-[13px] text-ink-primary">
-          {debt.personName}
-        </p>
-        <p className="truncate text-[11px] text-ink-tertiary">
-          {debt.note ?? "—"} · Due {dueLabel}
-        </p>
-      </div>
-      <span className="font-mono text-[13px] tabular text-ink-primary">
-        {formatCurrency(debt.outstanding)}
-        {isPartial && (
-          <span className="ml-1 text-[10px] text-ink-quaternary">
-            / {formatCurrency(debt.amount)}
-          </span>
-        )}
-      </span>
-      <span
-        className={cn(
-          "shrink-0 rounded-full border px-2 py-0.5 text-[9px] uppercase tracking-widest",
-          DEBT_STATUS_STYLES[debt.status],
-        )}
-      >
-        {DEBT_STATUS_LABEL[debt.status]}
-      </span>
-      <button
-        onClick={onMarkPaid}
-        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-line-subtle bg-surface-panel/60 text-ink-tertiary transition-all hover:border-emerald-500/40 hover:bg-emerald-500/10 hover:text-emerald-300"
-        title="Mark as paid"
-        aria-label={`Mark ${debt.personName}'s debt as paid`}
-      >
-        <Check className="h-3.5 w-3.5" strokeWidth={1.5} />
-      </button>
-    </li>
-  );
-}
-
-// --- Status badges --------------------------------------------------------
-
-function IncomingStatusBadge({ status }: { status: string }) {
-  const styles: Record<string, string> = {
-    scheduled: "bg-emerald-500/10 text-emerald-300 border-emerald-500/20",
-    received: "bg-blue-500/10 text-blue-300 border-blue-500/20",
-    delayed: "bg-amber-500/10 text-amber-300 border-amber-500/20",
-  };
-  const cls =
-    styles[status] ??
-    "bg-surface-elevated text-ink-tertiary border-line-subtle";
-  return (
-    <span
-      className={cn(
-        "shrink-0 rounded-full border px-2 py-0.5 text-[9px] uppercase tracking-widest",
-        cls,
-      )}
-    >
-      {status}
-    </span>
-  );
-}
-
-function PaymentMethodBadge({ method }: { method: PaymentMethod }) {
-  return (
-    <span className="shrink-0 rounded-md border border-line-subtle bg-surface-panel/60 px-2 py-0.5 font-mono text-[9px] uppercase tracking-widest text-ink-tertiary">
-      {method}
-    </span>
-  );
-}
-
-// --- Confirm paid dialog -------------------------------------------------
-
-function ConfirmPaidDialog({
-  debt,
-  processing,
-  onCancel,
-  onConfirm,
-}: {
-  debt: Debt;
-  processing: boolean;
-  onCancel: () => void;
-  onConfirm: () => void;
-}) {
-  return (
-    <motion.div
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      exit={{ opacity: 0 }}
-      transition={{ duration: 0.2 }}
-      className="fixed inset-0 z-50 flex items-center justify-center p-4"
-    >
-      <div
-        aria-hidden
-        onClick={onCancel}
-        className="absolute inset-0 bg-surface-void/70 backdrop-blur-sm"
-      />
-      <motion.div
-        initial={{ opacity: 0, scale: 0.96, y: 8 }}
-        animate={{ opacity: 1, scale: 1, y: 0 }}
-        exit={{ opacity: 0, scale: 0.96, y: 8 }}
-        transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
-        className="relative z-10 w-full max-w-sm overflow-hidden rounded-xl border border-line-default bg-surface-panel/95 shadow-elev-4 backdrop-blur-xl"
-      >
-        <div className="flex items-center justify-between border-b border-line-subtle px-5 py-4">
-          <div className="flex items-center gap-2">
-            <div className="flex h-7 w-7 items-center justify-center rounded-full border border-emerald-500/30 bg-emerald-500/10">
-              <Check className="h-3.5 w-3.5 text-emerald-300" strokeWidth={1.5} />
-            </div>
-            <h3 className="text-[13px] font-medium text-ink-primary">
-              Mark as Paid
-            </h3>
-          </div>
-          <button
-            onClick={onCancel}
-            disabled={processing}
-            className="flex h-7 w-7 items-center justify-center rounded-md text-ink-tertiary transition-colors hover:bg-surface-hover hover:text-ink-primary disabled:opacity-40"
-            aria-label="Cancel"
-          >
-            <X className="h-3.5 w-3.5" strokeWidth={1.5} />
-          </button>
-        </div>
-        <div className="px-5 py-5">
-          <p className="text-[13px] leading-relaxed text-ink-secondary">
-            Confirm that{" "}
-            <span className="font-medium text-ink-primary">
-              {debt.personName}
-            </span>{" "}
-            has paid the outstanding balance of{" "}
-            <span className="font-mono text-emerald-300">
-              {formatCurrency(debt.outstanding)}
-            </span>
-            .
-          </p>
-          {debt.note && (
-            <p className="mt-2 text-[11px] text-ink-tertiary">
-              Note: {debt.note}
-            </p>
-          )}
-          <div className="mt-4 flex items-center gap-2 rounded-md border border-emerald-500/20 bg-emerald-500/5 px-3 py-2">
-            <Check
-              className="h-3 w-3 shrink-0 text-emerald-300"
-              strokeWidth={1.5}
-            />
-            <p className="text-[11px] text-emerald-300/80">
-              This will record a payment, credit your balance, and log the activity.
-            </p>
-          </div>
-        </div>
-        <div className="flex items-center justify-end gap-2 border-t border-line-subtle px-5 py-3">
-          <button
-            onClick={onCancel}
-            disabled={processing}
-            className="rounded-md border border-line-subtle bg-surface-panel/60 px-3 py-1.5 text-[12px] text-ink-secondary transition-colors hover:bg-surface-elevated hover:text-ink-primary disabled:opacity-40"
-          >
-            Cancel
-          </button>
-          <button
-            onClick={onConfirm}
-            disabled={processing}
-            className="inline-flex items-center gap-1.5 rounded-md border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-[12px] font-medium text-emerald-300 transition-all hover:bg-emerald-500/20 hover:shadow-glow-sm disabled:opacity-60"
-          >
-            {processing ? (
-              <>
-                <Loader2 className="h-3 w-3 animate-spin" strokeWidth={1.5} />
-                Processing…
-              </>
-            ) : (
-              <>
-                <Check className="h-3 w-3" strokeWidth={1.5} />
-                Confirm payment
-              </>
-            )}
-          </button>
-        </div>
-      </motion.div>
-    </motion.div>
-  );
-}
+// --- Monthly summary card ------------------------------------
