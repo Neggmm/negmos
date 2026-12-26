@@ -9,6 +9,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Settings,
+  StickyNote,
   Wallet,
   type LucideIcon,
 } from "lucide-react";
@@ -71,6 +72,13 @@ const NAV_ITEMS: NavItem[] = [
     icon: Settings,
     shortcut: "⌘5",
     shortcutKey: "5",
+  },
+  {
+    id: "notes",
+    label: "Notes",
+    icon: StickyNote,
+    shortcut: "⌘6",
+    shortcutKey: "6",
   },
 ];
 

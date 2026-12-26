@@ -23,6 +23,7 @@ const VIEW_TITLES: Record<ViewId, string> = {
   calendar: "Calendar",
   tasks: "Tasks",
   settings: "Settings",
+  notes: "Notes",
 };
 
 export function TopBar() {

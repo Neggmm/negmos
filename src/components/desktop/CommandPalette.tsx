@@ -11,6 +11,7 @@ import {
   PanelLeft,
   Search,
   Settings,
+  StickyNote,
   Wallet,
   type LucideIcon,
 } from "lucide-react";
@@ -109,6 +110,17 @@ export function CommandPalette() {
         keywords: ["settings", "preferences", "config", "5"],
         action: () => {
           setActiveView("settings");
+          setCommandPaletteOpen(false);
+        },
+      },
+      {
+        id: "nav-notes",
+        label: "Go to Notes",
+        hint: "Navigation",
+        icon: StickyNote,
+        keywords: ["notes", "note", "ideas", "journal", "6"],
+        action: () => {
+          setActiveView("notes");
           setCommandPaletteOpen(false);
         },
       },

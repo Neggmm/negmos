@@ -30,7 +30,7 @@ import { WELCOME_NAME } from "@/lib/utils";
 
 export type Phase = "boot" | "pin" | "desktop";
 
-export type ViewId = "home" | "finance" | "calendar" | "tasks" | "settings";
+export type ViewId = "home" | "finance" | "calendar" | "tasks" | "settings" | "notes";
 
 export interface OsUser {
   name: string;

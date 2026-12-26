@@ -10,6 +10,7 @@ import { FinanceView } from "@/components/desktop/views/FinanceView";
 import { CalendarView } from "@/components/desktop/views/CalendarView";
 import { TasksView } from "@/components/desktop/views/TasksView";
 import { SettingsView } from "@/components/desktop/views/SettingsView";
+import { NotesView } from "@/components/desktop/views/NotesView";
 import type { ViewId } from "@/store/os-context";
 
 // ============================================================
@@ -44,6 +45,7 @@ const VIEWS: Record<ViewId, React.ComponentType> = {
   calendar: CalendarView,
   tasks: TasksView,
   settings: SettingsView,
+  notes: NotesView,
 };
 
 export function DesktopShell() {
