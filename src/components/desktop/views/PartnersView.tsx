@@ -27,6 +27,7 @@ import {
   type PartnerCategory,
 } from "@/lib/supabase/partners";
 import { cn } from "@/lib/utils";
+import { PartnerDetails } from "@/components/desktop/views/PartnerDetails";
 
 type FilterMode = "all" | "personal" | "professional" | "favorites";
 
@@ -38,6 +39,7 @@ export function PartnersView() {
   const [filter, setFilter] = useState<FilterMode>("all");
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingPartner, setEditingPartner] = useState<Partner | null>(null);
+  const [selectedPartner, setSelectedPartner] = useState<Partner | null>(null);
 
   const fetchPartners = useCallback(async () => {
     setLoading(true);
@@ -100,6 +102,9 @@ export function PartnersView() {
       setEditorOpen(false);
       setEditingPartner(null);
       await fetchPartners();
+      if (selectedPartner && editingPartner?.id === selectedPartner.id) {
+        setSelectedPartner((current) => current ? { ...current, ...input } : current);
+      }
     } catch (err) {
       console.error("[NEGM OS] savePartner:", err);
       throw err;
@@ -262,7 +267,7 @@ export function PartnersView() {
                 className="group flex min-h-[190px] flex-col rounded-xl border border-line-subtle bg-surface-panel/50 p-4 transition-colors hover:bg-surface-panel"
               >
                 <div className="flex items-start justify-between gap-3">
-                  <button onClick={() => openEdit(partner)} className="min-w-0 flex-1 text-left">
+                  <button onClick={() => setSelectedPartner(partner)} className="min-w-0 flex-1 text-left">
                     <h3 className="truncate text-[14px] font-medium text-ink-primary">
                       {partner.display_name}
                     </h3>
@@ -340,6 +345,19 @@ export function PartnersView() {
           </AnimatePresence>
         </motion.div>
       )}
+
+      <AnimatePresence>
+        {selectedPartner && (
+          <PartnerDetails
+            partner={selectedPartner}
+            onClose={() => setSelectedPartner(null)}
+            onEdit={() => {
+              setEditingPartner(selectedPartner);
+              setEditorOpen(true);
+            }}
+          />
+        )}
+      </AnimatePresence>
 
       <AnimatePresence>
         {editorOpen && (
