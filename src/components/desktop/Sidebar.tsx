@@ -11,6 +11,7 @@ import {
   Settings,
   StickyNote,
   Wallet,
+  UsersRound,
   type LucideIcon,
 } from "lucide-react";
 import { useOs, type ViewId } from "@/store/os-context";
@@ -79,6 +80,13 @@ const NAV_ITEMS: NavItem[] = [
     icon: StickyNote,
     shortcut: "⌘6",
     shortcutKey: "6",
+  },
+  {
+    id: "partners",
+    label: "Partners",
+    icon: UsersRound,
+    shortcut: "⌘7",
+    shortcutKey: "7",
   },
 ];
 
