@@ -12,6 +12,7 @@ import { TasksView } from "@/components/desktop/views/TasksView";
 import { SettingsView } from "@/components/desktop/views/SettingsView";
 import { NotesView } from "@/components/desktop/views/NotesView";
 import { PartnersView } from "@/components/desktop/views/PartnersView";
+import { PerformanceView } from "@/components/desktop/views/PerformanceView";
 import type { ViewId } from "@/store/os-context";
 
 // ============================================================
@@ -48,6 +49,7 @@ const VIEWS: Record<ViewId, React.ComponentType> = {
   settings: SettingsView,
   notes: NotesView,
   partners: PartnersView,
+  performance: PerformanceView,
 };
 
 export function DesktopShell() {

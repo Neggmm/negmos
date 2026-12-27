@@ -25,6 +25,7 @@ const VIEW_TITLES: Record<ViewId, string> = {
   settings: "Settings",
   notes: "Notes",
   partners: "Partners",
+  performance: "Performance",
 };
 
 export function TopBar() {

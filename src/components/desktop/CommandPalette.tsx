@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { motion } from "motion/react";
 import {
   Calendar,
+  Gauge,
   CornerDownLeft,
   LayoutGrid,
   ListTodo,
@@ -121,6 +122,17 @@ export function CommandPalette() {
         keywords: ["notes", "note", "ideas", "journal", "6"],
         action: () => {
           setActiveView("notes");
+          setCommandPaletteOpen(false);
+        },
+      },
+      {
+        id: "nav-performance",
+        label: "Go to Performance",
+        hint: "Navigation",
+        icon: Gauge,
+        keywords: ["performance", "analytics", "productivity", "insights", "8"],
+        action: () => {
+          setActiveView("performance");
           setCommandPaletteOpen(false);
         },
       },
